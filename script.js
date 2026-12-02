@@ -3,11 +3,12 @@
    ============================================================ */
 
 const worksUrl = "http://localhost:5678/api/works";
+const categoriesUrl = "http://localhost:5678/api/categories";
 const loginUrl = "http://localhost:5678/api/users/login";
 
 // Galerie publique
 const gallery = document.querySelector(".gallery");
-const filterButtons = document.querySelectorAll(".filters button");
+const filters = document.querySelector(".filters");
 
 // Session administrateur
 const authLink = document.querySelector("#auth-link");
@@ -24,6 +25,7 @@ const addPhotoView = document.querySelector(".modal-add-photo-view");
 const backToGalleryButton = document.querySelector(".modal-back-to-gallery");
 const addPhotoForm = document.querySelector(".add-photo-form");
 const addPhotoMessage = document.querySelector(".add-photo-message");
+const photoCategorySelect = document.querySelector("#photo-category");
 
 // Aperçu de l'image
 const photoImageInput = document.querySelector("#photo-image");
@@ -41,6 +43,7 @@ const loginMessage = document.querySelector("#login-message");
 // Liste des projets récupérée depuis l'API
 // Cette source unique permet de reconstruire les deux galeries après une modification.
 let works = [];
+let categories = [];
 
 
 /* ============================================================
@@ -80,6 +83,10 @@ function setupAdminSession() {
 
 		showEditBar();
 
+		if (filters) {
+			filters.hidden = true;
+		}
+
 		if (editProjectsButton) {
 			editProjectsButton.hidden = false;
 			editProjectsButton.addEventListener("click", openProjectsModal);
@@ -107,6 +114,10 @@ function logout(event) {
 		localStorage.removeItem("token");
 		localStorage.removeItem("userId");
 		document.querySelector(".edit-mode-bar")?.remove();
+
+		if (filters) {
+			filters.hidden = false;
+		}
 
 		if (editProjectsButton) {
 			editProjectsButton.hidden = true;
@@ -142,7 +153,7 @@ async function displayWorks() {
 			throw new Error("La réponse de l'API n'est pas une liste de travaux.");
 		}
 
-		renderPublicGallery();
+		renderPublicGallery(getSelectedFilter());
 		renderModalGallery();
 	} catch (error) {
 		console.error("Impossible de charger les travaux :", error);
@@ -157,10 +168,83 @@ async function displayWorks() {
 	}
 }
 
+async function displayCategories() {
+	try {
+		const response = await fetch(categoriesUrl);
+		if (!response.ok) {
+			throw new Error(`Erreur HTTP ${response.status}`);
+		}
+
+		const result = await response.json();
+		if (!Array.isArray(result) || result.some(function (category) {
+			return !category || category.id == null || typeof category.name !== "string";
+		})) {
+			throw new Error("La réponse de l'API n'est pas une liste de catégories valide.");
+		}
+
+		categories = result;
+		renderCategoryMenus();
+	} catch (error) {
+		console.error("Impossible de charger les catégories :", error);
+		if (filters) {
+			const message = document.createElement("p");
+			message.className = "filters-error";
+			message.setAttribute("role", "alert");
+			message.textContent = "Les catégories ne peuvent pas être chargées.";
+			filters.append(message);
+		}
+		if (addPhotoMessage) {
+			addPhotoMessage.textContent = "Les catégories ne peuvent pas être chargées.";
+		}
+	}
+}
+
 
 /* ============================================================
    ÉTAPE 4 — AFFICHAGE DES GALERIES
    ============================================================ */
+
+function renderCategoryMenus() {
+	const selectedFilter = getSelectedFilter();
+
+	if (filters) {
+		const allButton = document.createElement("button");
+		allButton.type = "button";
+		allButton.dataset.filter = "all";
+		allButton.setAttribute("aria-pressed", String(selectedFilter === "all"));
+		allButton.textContent = "Tous";
+
+		const categoryButtons = categories.map(function (category) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.dataset.filter = String(category.id);
+			button.setAttribute(
+				"aria-pressed",
+				String(String(category.id) === selectedFilter)
+			);
+			button.textContent = category.name;
+			return button;
+		});
+
+		filters.replaceChildren(allButton, ...categoryButtons);
+		renderPublicGallery(selectedFilter);
+	}
+
+	if (photoCategorySelect) {
+		const placeholder = document.createElement("option");
+		placeholder.value = "";
+		placeholder.textContent = "Choisir une catégorie";
+
+		const categoryOptions = categories.map(function (category) {
+			const option = document.createElement("option");
+			option.value = String(category.id);
+			option.textContent = category.name;
+			return option;
+		});
+
+		photoCategorySelect.replaceChildren(placeholder, ...categoryOptions);
+	}
+}
 
 function getSelectedFilter() {
 	const selectedFilter = document.querySelector('.filters button[aria-pressed="true"]');
@@ -237,22 +321,26 @@ function renderModalGallery() {
    ============================================================ */
 
 function setupFilters() {
-	if (!gallery) {
+	if (!gallery || !filters) {
 		return;
 	}
 
-	filterButtons.forEach(function (button) {
-		button.addEventListener("click", function () {
-			// aria-pressed garde l'état visuel et accessible synchronisé avec le filtre actif.
-			filterButtons.forEach(function (filterButton) {
-				filterButton.setAttribute(
-					"aria-pressed",
-					String(filterButton === button)
-				);
-			});
+	filters.addEventListener("click", function (event) {
+		if (!(event.target instanceof Element)) {
+			return;
+		}
 
-			renderPublicGallery(button.dataset.filter);
+		const button = event.target.closest("button[data-filter]");
+		if (!button || !filters.contains(button)) {
+			return;
+		}
+
+		// aria-pressed garde l'état visuel et accessible synchronisé avec le filtre actif.
+		filters.querySelectorAll("button[data-filter]").forEach(function (filterButton) {
+			filterButton.setAttribute("aria-pressed", String(filterButton === button));
 		});
+
+		renderPublicGallery(button.dataset.filter);
 	});
 }
 
@@ -411,6 +499,15 @@ async function addPhoto(event) {
 			throw new Error("Choisissez une image.");
 		}
 
+		const titleInput = addPhotoForm.querySelector("#photo-title");
+		if (!titleInput) {
+			throw new Error("Le champ titre est introuvable.");
+		}
+		titleInput.value = titleInput.value.trim();
+		if (!titleInput.value) {
+			throw new Error("Indiquez un titre.");
+		}
+
 		validateImage(imageInput.files[0]);
 
 		const response = await fetch(worksUrl, {
@@ -506,6 +603,7 @@ async function deleteWork(workId, button) {
 async function login(event) {
 	event.preventDefault();
 	loginMessage.textContent = "";
+	emailInput.value = emailInput.value.trim();
 
 	// Distinguer une erreur réseau d'une réponse HTTP permet d'afficher un message adapté.
 	let response;
@@ -588,6 +686,7 @@ function initialize() {
 
 	if (gallery) {
 		displayWorks();
+		displayCategories();
 	}
 }
 
